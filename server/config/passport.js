@@ -11,12 +11,15 @@ const { EMAIL_PROVIDER } = require('../constants');
 const { google, facebook } = keys;
 
 const User = mongoose.model('User');
-const secret = keys.jwt.secret;
+
+// ✅ SAFE SECRET (fallback prevents crash)
+const secret = (keys.jwt && keys.jwt.secret) || 'mysecret';
 
 const opts = {};
 opts.jwtFromRequest = ExtractJwt.fromAuthHeaderAsBearerToken();
 opts.secretOrKey = secret;
 
+// ================= JWT STRATEGY =================
 passport.use(
   new JwtStrategy(opts, (payload, done) => {
     User.findById(payload.id)
@@ -24,7 +27,6 @@ passport.use(
         if (user) {
           return done(null, user);
         }
-
         return done(null, false);
       })
       .catch(err => {
@@ -33,6 +35,7 @@ passport.use(
   })
 );
 
+// ================= EXPORT =================
 module.exports = async app => {
   app.use(passport.initialize());
 
@@ -40,8 +43,14 @@ module.exports = async app => {
   await facebookAuth();
 };
 
+// ================= GOOGLE AUTH =================
 const googleAuth = async () => {
   try {
+    if (!google.clientID || !google.clientSecret) {
+      console.log('⚠️ Missing Google keys');
+      return;
+    }
+
     passport.use(
       new GoogleStrategy(
         {
@@ -52,9 +61,7 @@ const googleAuth = async () => {
         (accessToken, refreshToken, profile, done) => {
           User.findOne({ email: profile.email })
             .then(user => {
-              if (user) {
-                return done(null, user);
-              }
+              if (user) return done(null, user);
 
               const name = profile.displayName.split(' ');
 
@@ -63,32 +70,33 @@ const googleAuth = async () => {
                 googleId: profile.id,
                 email: profile.email,
                 firstName: name[0],
-                lastName: name[1],
+                lastName: name[1] || '',
                 avatar: profile.picture,
                 password: null
               });
 
               newUser.save((err, user) => {
-                if (err) {
-                  return done(err, false);
-                }
-
+                if (err) return done(err, false);
                 return done(null, user);
               });
             })
-            .catch(err => {
-              return done(err, false);
-            });
+            .catch(err => done(err, false));
         }
       )
     );
   } catch (error) {
-    console.log('Missing google keys');
+    console.log('Google auth error:', error);
   }
 };
 
+// ================= FACEBOOK AUTH =================
 const facebookAuth = async () => {
   try {
+    if (!facebook.clientID || !facebook.clientSecret) {
+      console.log('⚠️ Missing Facebook keys');
+      return;
+    }
+
     passport.use(
       new FacebookStrategy(
         {
@@ -106,9 +114,7 @@ const facebookAuth = async () => {
         (accessToken, refreshToken, profile, done) => {
           User.findOne({ facebookId: profile.id })
             .then(user => {
-              if (user) {
-                return done(null, user);
-              }
+              if (user) return done(null, user);
 
               const newUser = new User({
                 provider: EMAIL_PROVIDER.Facebook,
@@ -121,20 +127,15 @@ const facebookAuth = async () => {
               });
 
               newUser.save((err, user) => {
-                if (err) {
-                  return done(err, false);
-                }
-
+                if (err) return done(err, false);
                 return done(null, user);
               });
             })
-            .catch(err => {
-              return done(err, false);
-            });
+            .catch(err => done(err, false));
         }
       )
     );
   } catch (error) {
-    console.log('Missing facebook keys');
+    console.log('Facebook auth error:', error);
   }
 };
